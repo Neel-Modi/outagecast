@@ -1,0 +1,21 @@
+# Data never goes in git (raw data lives on Delta only, CLAUDE.md rule 6)
+*.csv
+*.csv.gz
+*.parquet
+*.gz
+*.zip
+*.nc
+*.nc4
+*.feather
+*.arrow
+*.h5
+*.pkl
+data/
+# Python and tooling
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+# Slurm logs
+slurm-*.out
+logs/

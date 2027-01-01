@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OutageCast</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap">
+<style>
+  /* colors: navy header, orange accent, hit / miss / false alarm colors */
+  :root { --navy:#13294B; --orange:#E8761B; --bg:#F4F1EA; --card:#FFFFFF; --ink:#1F2937; --soft:#5B6472; --line:#DDD8CC;
+          --hit:#B3261E; --miss:#3F63B8; --fa:#E89A2E; --quiet:#E3E0D8; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 "Open Sans", Arial, sans-serif; }
+  header { background:var(--navy); color:#fff; padding:12px 24px; display:flex; align-items:center; gap:24px; flex-wrap:wrap; border-bottom:5px solid var(--orange); }
+  header h1 { margin:0; font-size:22px; }
+  header span { color:#BFD0EA; font-size:14px; }
+  nav { margin-left:auto; display:flex; gap:4px; }
+  nav a { color:#fff; text-decoration:none; padding:8px 14px; border-radius:6px; font-weight:600; }
+  nav a.on { background:#fff; color:var(--navy); }
+  main { padding:14px 24px 40px; max-width:1500px; margin:0 auto; }
+  .page { display:none; } .page.on { display:block; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-bottom:10px; }
+  .controls label { font-size:12px; font-weight:700; color:var(--soft); margin-right:4px; }
+  button, select, input { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; min-height:36px; }
+  button { cursor:pointer; }
+  .layers button.on { background:var(--navy); color:#fff; border-color:var(--navy); }
+  input[type=range] { padding:0; width:160px; accent-color:var(--orange); }
+  .layout { display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:14px; }
+  @media (max-width:1100px) { .layout { grid-template-columns:1fr; } }
+  .card { background:var(--card); border-radius:10px; padding:14px; box-shadow:0 2px 10px rgba(19,41,75,.08); }
+  #map { width:100%; height:auto; display:block; }
+  #map path.county { stroke:#fff; stroke-width:.25; cursor:pointer; }
+  #map path.county.selected { stroke:#000; stroke-width:2; }
+  #map path.state { fill:none; stroke:#fff; stroke-width:1; pointer-events:none; }
+  .legend { font-size:13px; color:var(--soft); display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:6px; }
+  .sw { display:inline-block; width:13px; height:13px; border-radius:3px; margin-right:5px; vertical-align:-2px; }
+  #tip { position:fixed; display:none; background:#fff; border:1px solid var(--line); border-radius:6px; padding:6px 9px; font-size:13px; pointer-events:none; box-shadow:0 3px 10px rgba(0,0,0,.15); }
+  #strip { width:100%; height:60px; display:block; cursor:pointer; }
+  h2 { font-size:19px; margin:0 0 4px; } h3 { font-size:15px; margin:14px 0 6px; color:var(--navy); }
+  .muted { color:var(--soft); font-size:13px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:10px 0; }
+  .stat { background:var(--bg); border-radius:8px; padding:8px; } .stat b { display:block; font-size:22px; } .stat span { font-size:12px; color:var(--soft); }
+  .hit b { color:var(--hit); } .miss b { color:var(--miss); } .fa b { color:var(--fa); }
+  ol { margin:4px 0 0; padding-left:22px; } ol li { cursor:pointer; padding:2px 0; } ol li:hover { text-decoration:underline; }
+  .tag { font-size:11px; font-weight:700; padding:1px 6px; border-radius:4px; margin-left:6px; }
+  .tag.hit { background:var(--hit); color:#fff; } .tag.miss { background:var(--miss); color:#fff; } .tag.fa { background:var(--fa); } .tag.quiet { background:var(--quiet); }
+  .bigp { font-size:38px; font-weight:700; }
+  .chip { display:inline-block; background:var(--bg); border-radius:12px; padding:2px 10px; margin:2px; font-size:13px; }
+  canvas#timeline { width:100%; height:90px; display:block; cursor:pointer; }
+  table { border-collapse:collapse; width:100%; } th, td { padding:7px 10px; border-bottom:1px solid var(--line); text-align:left; }
+  th { background:var(--navy); color:#fff; font-size:13px; } td.num, th.num { text-align:right; }
+  tr.mine td { background:#FCE9DA; font-weight:600; }
+  .bar { display:grid; grid-template-columns:170px 1fr 50px; gap:8px; align-items:center; margin:4px 0; font-size:14px; }
+  .bar div { height:14px; background:var(--orange); border-radius:3px; }
+  #loading { position:fixed; inset:0; background:var(--bg); display:flex; align-items:center; justify-content:center; font-size:18px; z-index:9; }
+</style>
+</head>
+<body>
+<div id="loading">Loading forecasts...</div>
+<header>
+  <h1>OutageCast</h1>
+  <span>Next-day risk of a major power outage for every U.S. county (test years 2024 and 2025)</span>
+  <nav><a href="#map" data-page="map">Forecast map</a><a href="#results" data-page="results">Model results</a><a href="#about" data-page="about">About</a></nav>
+</header>
+
+<main>
+<!-- ===== MAP PAGE ===== -->
+<section class="page" id="page-map">
+  <div class="controls">
+    <span><label>DAY</label><button id="prev">&lt;</button> <input type="date" id="date"> <button id="next">&gt;</button></span>
+    <span><label>JUMP TO</label><select id="events"></select></span>
+    <span><label>MODEL</label><select id="model"></select></span>
+  </div>
+  <div class="controls">
+    <span class="layers"><button data-layer="risk" class="on">Risk</button><button data-layer="outcome">Outcome</button><button data-layer="warnings">Warnings</button></span>
+    <span><label>ALERT IF RISK IS AT LEAST</label><input type="range" id="thr" min="1" max="80" step="0.5"> <b id="thrText"></b> <button id="thrReset">Reset</button></span>
+    <span><label>COUNTY</label><input id="search" list="countyList" placeholder="e.g. Harris, TX" style="width:200px"><datalist id="countyList"></datalist></span>
+  </div>
+  <div class="layout">
+    <div>
+      <div class="card"><svg id="map" viewBox="0 0 975 610"></svg><div class="legend" id="legend"></div></div>
+      <div class="card" style="margin-top:12px">
+        <div class="muted">Counties with a major outage each day, 2024 to 2025 (click to jump)</div>
+        <canvas id="strip"></canvas>
+      </div>
+    </div>
+    <div class="card">
+      <div id="daySummary"></div>
+      <div id="countyPanel"></div>
+    </div>
+  </div>
+  <div id="tip"></div>
+</section>
+
+<!-- ===== RESULTS PAGE ===== -->
+<section class="page" id="page-results">
+  <div class="card"><h2>Test results, 2024 to 2025</h2><p class="muted" id="testInfo"></p><table id="resultsTable"></table></div>
+  <div class="card" style="margin-top:12px"><h2>PR-AUC by the warning out the night before (HG-STGN)</h2><div id="hazardBars"></div>
+    <p class="muted">"No product" means no watch, warning or advisory of any kind. Most outages happen on those days, and they are the hardest to predict.</p></div>
+</section>
+
+<!-- ===== ABOUT PAGE ===== -->
+<section class="page" id="page-about">
+  <div class="card" style="max-width:900px">
+    <h2>About OutageCast</h2>
+    <p>At 6 pm local time, for each of 2,951 U.S. counties, the model gives the chance that tomorrow has a <b>major outage</b>: at least 5% of the county's customers without power for at least one hour. It only uses what was known at 6 pm: recent outages, National Weather Service watches, warnings and advisories already issued, the Storm Prediction Center and Weather Prediction Center outlooks for tomorrow, and facts about the county.</p>
+    <p>Models were trained on 2017 to 2021, tuned on 2022 to 2023, and tested on 2024 to 2025. Everything shown here is from the test years.</p>
+    <p><b>Map layers.</b> Risk: forecast probability. Outcome: <span class="tag hit">Hit</span> alert and outage, <span class="tag miss">Missed</span> outage without an alert, <span class="tag fa">False alarm</span> alert without an outage. Warnings: strongest NWS product in effect at 6 pm. Hatched counties are not scored because their customer counts are unreliable.</p>
+    <p><b>Data.</b> EAGLE-I outage data (Oak Ridge National Laboratory), NWS products and SPC/WPC outlooks (Iowa Environmental Mesonet), Census and CDC county data. Models trained on NCSA Delta. Map drawn with D3 and us-atlas county shapes.</p>
+    <p class="muted">Neel Modi, DS 340W Team 15, Penn State, Fall 2026</p>
+  </div>
+</section>
+</main>
+
+<script src="lib/d3.min.js"></script>
+<script src="lib/topojson-client.min.js"></script>
+<script>
+// ---------- settings ----------
+const FAMILY_NAMES = { wind:"Wind", winter_ice:"Winter/ice", tropical:"Tropical", flood:"Flood", heat:"Heat", cold:"Cold", fire:"Fire weather", convective:"Severe storm watch" };
+const FAMILY_COLORS = { wind:"#3E8E7E", winter_ice:"#5B9BD5", tropical:"#B3261E", flood:"#1F5F8B", heat:"#E07B26", cold:"#7E6BC4", fire:"#8C4A2F", convective:"#D4A20F" };
+const LEVELS = ["", "advisory", "watch", "warning"];
+const SPC = ["", "thunderstorms", "marginal", "slight", "enhanced", "moderate", "high"];
+const WPC = ["", "marginal", "slight", "moderate", "high"];
+const EVENTS = [
+  ["2024-09-27", "Hurricane Helene inland"],
+  ["2024-07-08", "Hurricane Beryl, Houston", "48201"],
+  ["2024-10-10", "Hurricane Milton, Florida"],
+  ["2024-01-09", "January 2024 storm"],
+  ["2024-05-26", "Memorial Day storms"],
+  ["2025-02-16", "February 2025 storm"],
+  ["2025-05-16", "Storms with no warning the night before"],
+];
+
+// ---------- load data files (each one sets window.OC[name]) ----------
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error("could not load " + src));
+    document.head.appendChild(s);
+  });
+}
+// base64 text -> gzip bytes -> original array
+async function unpack(name, ArrayType) {
+  await loadScript("data/" + name + ".js");
+  const text = atob(window.OC[name]);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const buffer = await new Response(stream).arrayBuffer();
+  delete window.OC[name];
+  return new ArrayType(buffer);
+}
+
+let info, nDays, nCounties, label, warn, outlook, last24, hours;
+const scores = {};          // model id -> Uint16Array of all county-days
+let toProb;                 // lookup table: 16-bit code -> probability
+const state = { day: 0, model: "ensemble", layer: "risk", threshold: 0.265, county: -1 };
+let today = null;           // numbers for the selected day
+const paths = [];           // map path element for each county
+
+async function start() {
+  await loadScript("data/info.js");
+  info = window.OC.info;
+  nDays = info.days.length; nCounties = info.counties.length;
+  await loadScript("lib/counties.js");
+  const topo = window.OC.counties;
+  [label, warn, outlook, last24, hours] = await Promise.all([
+    unpack("y", Uint8Array), unpack("warn", Uint16Array), unpack("outlook", Uint8Array), unpack("last24", Uint8Array), unpack("hours", Uint16Array)]);
+  for (const [id] of info.models) scores[id] = await unpack("s_" + id, Uint16Array);
+  toProb = new Float32Array(65536);
+  for (let q = 1; q < 65536; q++) toProb[q] = Math.pow(10, info.logmin + (q - 1) / 65534 * -info.logmin);
+  state.threshold = info.threshold;
+  setUpControls();
+  drawMap(topo);
+  showResults();
+  document.getElementById("loading").remove();
+  showPage();
+  setDay(info.days.indexOf("2024-09-27"));
+}
+
+// ---------- controls ----------
+const $ = id => document.getElementById(id);
+function setUpControls() {
+  $("model").innerHTML = info.models.map(([id, name]) => `<option value="${id}">${name}</option>`).join("");
+  $("events").innerHTML = '<option value="">Pick an event</option>' + EVENTS.map((e, i) => `<option value="${i}">${e[1]} (${e[0]})</option>`).join("");
+  $("countyList").innerHTML = info.counties.map(c => `<option value="${c.name}, ${c.state}">`).join("");
+  $("date").min = info.days[0]; $("date").max = info.days[nDays - 1];
+
+  $("prev").onclick = () => setDay(state.day - 1);
+  $("next").onclick = () => setDay(state.day + 1);
+  $("date").onchange = e => { const d = info.days.indexOf(e.target.value); if (d >= 0) setDay(d); };
+  $("events").onchange = e => {
+    const ev = EVENTS[e.target.value]; if (!ev) return;
+    if (ev[2]) state.county = info.counties.findIndex(c => c.fips === ev[2]);
+    setDay(info.days.indexOf(ev[0])); e.target.value = "";
+  };
+  $("model").onchange = e => { state.model = e.target.value; update(); };
+  document.querySelectorAll(".layers button").forEach(b => b.onclick = () => {
+    document.querySelectorAll(".layers button").forEach(x => x.classList.remove("on"));
+    b.classList.add("on"); state.layer = b.dataset.layer; update();
+  });
+  $("thr").oninput = e => { state.threshold = e.target.value / 100; update(); };
+  $("thrReset").onclick = () => { state.threshold = info.threshold; update(); };
+  $("search").onchange = e => {
+    const i = info.counties.findIndex(c => (c.name + ", " + c.state).toLowerCase() === e.target.value.toLowerCase());
+    if (i >= 0) { state.county = i; update(); }
+  };
+  $("strip").onclick = e => { const r = e.target.getBoundingClientRect(); setDay(Math.floor((e.clientX - r.left) / r.width * nDays)); };
+  document.querySelectorAll("nav a").forEach(a => a.onclick = () => setTimeout(showPage, 0));
+  window.onhashchange = showPage;
+}
+function showPage() {
+  const page = (location.hash || "#map").slice(1);
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === "page-" + page));
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.page === page));
+  if (page === "map") drawStrip();
+}
+function setDay(d) { state.day = Math.max(0, Math.min(nDays - 1, d)); update(); }
+
+// ---------- map ----------
+function drawMap(topo) {
+  const svg = d3.select("#map");
+  svg.append("defs").html('<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#ECEAE4"/><path d="M0,4 L4,0" stroke="#999" stroke-width=".6"/></pattern>');
+  const index = {}; info.counties.forEach((c, i) => index[c.fips] = i);
+  const path = d3.geoPath();
+  svg.append("g").selectAll("path")
+    .data(topojson.feature(topo, topo.objects.counties).features)
+    .join("path").attr("class", "county").attr("d", path)
+    .each(function (f) { const i = index[f.id]; if (i !== undefined) paths[i] = this; else this.style.fill = "url(#hatch)"; })
+    .on("click", (e, f) => { if (index[f.id] !== undefined) { state.county = index[f.id]; update(); } })
+    .on("mousemove", (e, f) => showTip(e, index[f.id], f.properties.name))
+    .on("mouseleave", () => $("tip").style.display = "none");
+  svg.append("path").attr("class", "state").attr("d", path(topojson.mesh(topo, topo.objects.states, (a, b) => a !== b)));
+}
+const riskColor = d3.scaleSequentialLog([0.005, 0.7], d3.interpolateYlOrRd).clamp(true);
+
+function update() {
+  computeDay();
+  colorMap();
+  drawLegend();
+  showDaySummary();
+  showCounty();
+  drawStrip();
+  $("date").value = info.days[state.day];
+  $("thr").value = state.threshold * 100;
+  $("thrText").textContent = (state.threshold * 100).toFixed(1) + "%";
+}
+
+// for the selected day: probability, label and alert for every county, plus hits/misses/false alarms
+function computeDay() {
+  const start = state.day * nCounties, s = scores[state.model];
+  const prob = new Float32Array(nCounties), alert = new Uint8Array(nCounties), y = label.subarray(start, start + nCounties);
+  let hits = 0, misses = 0, falseAlarms = 0, outages = 0, scored = 0;
+  for (let i = 0; i < nCounties; i++) {
+    if (y[i] === 0) continue;               // not scored
+    scored++;
+    prob[i] = toProb[s[start + i]];
+    alert[i] = prob[i] >= state.threshold ? 1 : 0;
+    const out = y[i] === 2;
+    if (out) outages++;
+    if (alert[i] && out) hits++; else if (alert[i]) falseAlarms++; else if (out) misses++;
+  }
+  const ranked = [...Array(nCounties).keys()].filter(i => y[i] > 0).sort((a, b) => prob[b] - prob[a]);
+  today = { prob, alert, y, hits, misses, falseAlarms, outages, scored, ranked };
+}
+
+function colorMap() {
+  const start = state.day * nCounties;
+  for (let i = 0; i < nCounties; i++) {
+    const el = paths[i]; if (!el) continue;
+    let color;
+    if (today.y[i] === 0) color = "url(#hatch)";
+    else if (state.layer === "risk") color = riskColor(Math.max(today.prob[i], 0.005));
+    else if (state.layer === "outcome") {
+      const out = today.y[i] === 2, a = today.alert[i];
+      color = a && out ? "var(--hit)" : out ? "var(--miss)" : a ? "var(--fa)" : "var(--quiet)";
+    } else {
+      const w = strongestWarning(warn[start + i]);
+      color = w ? d3.color(FAMILY_COLORS[w.family]).copy({ opacity: [0, .45, .7, 1][w.level] }) : "var(--quiet)";
+    }
+    el.style.fill = color;
+    el.classList.toggle("selected", i === state.county);
+  }
+  if (state.county >= 0 && paths[state.county]) paths[state.county].parentNode.appendChild(paths[state.county]);
+}
+function warningsList(packed) {
+  const list = [];
+  info.families.forEach((f, k) => { const level = (packed >> (2 * k)) & 3; if (level) list.push({ family: f, level }); });
+  return list;
+}
+function strongestWarning(packed) { return warningsList(packed).sort((a, b) => b.level - a.level)[0]; }
+
+function drawLegend() {
+  let html;
+  if (state.layer === "risk") html = ["0.5%", "2%", "5%", "20%", "70%"].map((t, i) => `<span><span class="sw" style="background:${riskColor([0.005, 0.02, 0.05, 0.2, 0.7][i])}"></span>${t}</span>`).join("");
+  else if (state.layer === "outcome") html = `<span><span class="sw" style="background:var(--hit)"></span>Hit (alert and outage)</span><span><span class="sw" style="background:var(--miss)"></span>Missed outage</span><span><span class="sw" style="background:var(--fa)"></span>False alarm</span><span><span class="sw" style="background:var(--quiet)"></span>No alert, no outage</span>`;
+  else html = info.families.map(f => `<span><span class="sw" style="background:${FAMILY_COLORS[f]}"></span>${FAMILY_NAMES[f]}</span>`).join("") + "<span>(lighter = advisory, darker = warning)</span>";
+  $("legend").innerHTML = html + '<span><span class="sw" style="background:url(#hatch);border:1px solid #999"></span>not scored</span>';
+}
+
+function showTip(e, i, name) {
+  const t = $("tip");
+  if (i === undefined || today.y[i] === 0) t.innerHTML = `<b>${name}</b><br>not scored`;
+  else t.innerHTML = `<b>${info.counties[i].name}, ${info.counties[i].state}</b><br>Risk ${pct(today.prob[i])}<br>${today.y[i] === 2 ? "<b>Major outage</b>" : "No major outage"}`;
+  t.style.display = "block"; t.style.left = (e.clientX + 14) + "px"; t.style.top = (e.clientY + 14) + "px";
+}
+function pct(p) { return p >= 0.1 ? Math.round(p * 100) + "%" : p >= 0.01 ? (p * 100).toFixed(1) + "%" : "<1%"; }
+function niceDate(s) { return new Date(s + "T12:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }); }
+
+// ---------- right panel ----------
+function outcomeTag(i) {
+  const out = today.y[i] === 2, a = today.alert[i];
+  return a && out ? '<span class="tag hit">Hit</span>' : out ? '<span class="tag miss">Missed</span>' : a ? '<span class="tag fa">False alarm</span>' : '<span class="tag quiet">No outage</span>';
+}
+function showDaySummary() {
+  const d = today, alerts = d.hits + d.falseAlarms;
+  const precision = alerts ? Math.round(d.hits / alerts * 100) + "%" : "n/a";
+  const recall = d.outages ? Math.round(d.hits / d.outages * 100) + "%" : "n/a";
+  const top = d.ranked.slice(0, 10).map(i => `<li data-i="${i}">${info.counties[i].name}, ${info.counties[i].state} <span class="muted">${pct(d.prob[i])}</span>${outcomeTag(i)}</li>`).join("");
+  $("daySummary").innerHTML = `
+    <h2>${niceDate(info.days[state.day])}</h2>
+    <div class="muted">Forecast made at 6 pm the evening before. Alert if risk is at least ${(state.threshold * 100).toFixed(1)}%.</div>
+    <div class="stats">
+      <div class="stat"><b>${d.outages}</b><span>counties with a major outage</span></div>
+      <div class="stat"><b>${alerts}</b><span>alerts</span></div>
+      <div class="stat"><b>${precision} / ${recall}</b><span>precision / recall</span></div>
+      <div class="stat hit"><b>${d.hits}</b><span>hits</span></div>
+      <div class="stat miss"><b>${d.misses}</b><span>missed</span></div>
+      <div class="stat fa"><b>${d.falseAlarms}</b><span>false alarms</span></div>
+    </div>
+    <h3>Highest risk</h3><ol>${top}</ol>`;
+  document.querySelectorAll("#daySummary li").forEach(li => li.onclick = () => { state.county = +li.dataset.i; update(); });
+}
+
+function showCounty() {
+  const i = state.county, panel = $("countyPanel");
+  if (i < 0) { panel.innerHTML = '<p class="muted" style="margin-top:14px">Click a county on the map for details.</p>'; return; }
+  const c = info.counties[i], cell = state.day * nCounties + i;
+  if (today.y[i] === 0) { panel.innerHTML = `<h3>${c.name}, ${c.state}</h3><p class="muted">Not scored (unreliable customer count).</p>`; return; }
+  const rank = today.ranked.indexOf(i) + 1;
+  const ws = warningsList(warn[cell]).map(w => `<span class="chip" style="border-left:5px solid ${FAMILY_COLORS[w.family]}">${FAMILY_NAMES[w.family]} ${LEVELS[w.level]}</span>`);
+  const spc = outlook[cell] >> 4, wpc = outlook[cell] & 15;
+  if (spc) ws.push(`<span class="chip">SPC storm outlook: ${SPC[spc]}</span>`);
+  if (wpc) ws.push(`<span class="chip">WPC rain outlook: ${WPC[wpc]}</span>`);
+  const happened = today.y[i] === 2 ? `<b>Major outage happened</b>, about ${(hours[cell] / 10).toFixed(1)} hours out per customer` : "No major outage";
+  const others = info.models.map(([id, name]) => `<div>${name}: <b>${pct(toProb[scores[id][cell]])}</b></div>`).join("");
+  panel.innerHTML = `
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <h2>${c.name}, ${c.state}</h2>
+    <div class="muted">${c.customers.toLocaleString()} customers · FIPS ${c.fips}</div>
+    <div style="display:flex;gap:16px;align-items:end;margin-top:6px">
+      <div><div class="bigp">${pct(today.prob[i])}</div><div class="muted">rank ${rank} of ${today.scored}</div></div>
+      <div>${outcomeTag(i)}<br>${happened}</div>
+    </div>
+    <h3>Known at 6 pm the evening before</h3>
+    <div>${ws.length ? ws.join("") : '<span class="chip">No warnings or outlooks</span>'}</div>
+    <div class="muted" style="margin-top:4px">Peak share of customers out in the last 24 hours: ${(last24[cell] / 2.5).toFixed(1)}%</div>
+    <h3>All three models</h3>${others}
+    <h3>Risk every day in 2024 and 2025</h3>
+    <canvas id="timeline"></canvas>
+    <div class="muted">Black line: forecast risk (log scale). Red ticks: days with a major outage. Click to jump.</div>`;
+  drawTimeline();
+  $("timeline").onclick = e => { const r = e.target.getBoundingClientRect(); setDay(Math.floor((e.clientX - r.left) / r.width * nDays)); };
+}
+
+function drawTimeline() {
+  const cv = $("timeline"), W = cv.clientWidth, H = cv.clientHeight, ctx = cv.getContext("2d");
+  cv.width = W * 2; cv.height = H * 2; ctx.scale(2, 2);
+  const x = d => d / (nDays - 1) * W, y = p => H - 8 - (Math.log10(Math.max(p, 1e-4)) + 4) / 4 * (H - 16);
+  ctx.strokeStyle = "#ddd"; ctx.font = "10px Arial"; ctx.fillStyle = "#888";
+  [[0.01, "1%"], [0.1, "10%"]].forEach(([p, t]) => { ctx.beginPath(); ctx.moveTo(0, y(p)); ctx.lineTo(W, y(p)); ctx.stroke(); ctx.fillText(t, 2, y(p) - 2); });
+  ctx.strokeStyle = "#B3261E";
+  for (let d = 0; d < nDays; d++) if (label[d * nCounties + state.county] === 2) { ctx.beginPath(); ctx.moveTo(x(d), H); ctx.lineTo(x(d), H - 8); ctx.stroke(); }
+  ctx.strokeStyle = "#1F2937"; ctx.beginPath();
+  for (let d = 0; d < nDays; d++) { const p = toProb[scores[state.model][d * nCounties + state.county]]; d ? ctx.lineTo(x(d), y(p)) : ctx.moveTo(x(d), y(p)); }
+  ctx.stroke();
+  ctx.strokeStyle = "#E8761B"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x(state.day), 0); ctx.lineTo(x(state.day), H); ctx.stroke();
+}
+
+function drawStrip() {
+  const cv = $("strip"), W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+  const ctx = cv.getContext("2d"); cv.width = W * 2; cv.height = H * 2; ctx.scale(2, 2);
+  const counts = info.outages_per_day, max = Math.max(...counts), w = W / nDays;
+  counts.forEach((n, d) => { const h = Math.sqrt(n / max) * (H - 4); ctx.fillStyle = d === state.day ? "#E8761B" : "#9AA3AF"; ctx.fillRect(d * w, H - h, Math.max(1, w - 0.2), h); });
+  ctx.fillStyle = "#E8761B"; ctx.fillRect(state.day * w - 1, 0, 2, H);
+}
+
+// ---------- results page ----------
+function showResults() {
+  const names = { persistence: "Persistence (last 24 hours)", climatology: "Climatology (county-month rate)", logreg: "Logistic regression", rf: "Random forest",
+                  lgbm: "LightGBM", xgb: "XGBoost", catboost: "CatBoost", hgstgn: "HG-STGN (mine, mean of 3 runs)", ensemble: "Ensemble (mine)" };
+  const t = info.test;
+  $("testInfo").textContent = `${t.rows.toLocaleString()} county-days, ${t.pos.toLocaleString()} major outages, base rate ${(t.rate * 100).toFixed(2)}% (random guessing scores about 0.017 PR-AUC).`;
+  $("resultsTable").innerHTML = '<tr><th>Model</th><th class="num">PR-AUC</th><th class="num">ROC-AUC</th><th class="num">Brier</th><th class="num">Precision, top 1%</th><th class="num">Recall, top 1%</th></tr>' +
+    Object.entries(info.results).map(([k, r]) => `<tr class="${k === "hgstgn" || k === "ensemble" ? "mine" : ""}"><td>${names[k]}</td><td class="num">${r.pr_auc.toFixed(3)}</td><td class="num">${r.roc_auc.toFixed(3)}</td><td class="num">${r.brier.toFixed(4)}</td><td class="num">${r.p_at_1pct.toFixed(3)}</td><td class="num">${r.r_at_1pct.toFixed(3)}</td></tr>`).join("");
+  const order = ["none", "wind", "winter_ice", "tropical", "flood", "heat", "cold", "fire", "convective"];
+  $("hazardBars").innerHTML = order.map(k => `<div class="bar"><span>${k === "none" ? "No product" : FAMILY_NAMES[k]}</span><div style="width:${info.by_hazard[k] * 100}%"></div><span>${info.by_hazard[k].toFixed(2)}</span></div>`).join("");
+}
+
+start().catch(err => { $("loading").textContent = "Could not load the data: " + err.message; });
+</script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+# v2 environment SPEC (not yet built). Claude Code builds it on Delta at
+#   /scratch/YOUR_ACCOUNT/<user>/v2/envs/ds340w-v2
+# then exports the pinned result to code/environment_v2.yml (conda env export --no-builds).
+# The v1 env /scratch/YOUR_ACCOUNT/<user>/envs/ds340w is NOT modified (DECISIONS D-015).
+name: ds340w-v2
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - polars
+  - pyarrow
+  - duckdb
+  - pandas
+  - numpy
+  - scipy
+  - scikit-learn
+  - lightgbm
+  - xgboost
+  - catboost
+  - optuna
+  - shap
+  - geopandas
+  - pyogrio
+  - shapely
+  - netcdf4
+  - xarray
+  - pyyaml
+  - matplotlib
+  - pytest
+  - requests
+  - pip
+  - pip:
+      # PyTorch with CUDA from the PyTorch index, matching the driver on gpuA100x4 / gpuA40x4
+      # (check `nvidia-smi` in a GPU job first). Example:
+      #   pip install torch --index-url https://download.pytorch.org/whl/cu124
+      - tabm            # Gorishniy et al., ICLR 2025 (deep tabular baseline); fall back to rtdl FT-Transformer if it fails
